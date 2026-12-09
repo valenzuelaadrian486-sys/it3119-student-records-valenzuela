@@ -10,9 +10,14 @@ let sessionVersion = 0;
 let currentUserId = null;
 let syncInFlight = false;
 let pendingSyncEvent = null;
+let signingIn = false;
 
 const say = (text) => {
   if ($('message')) $('message').textContent = text;
+};
+
+const setAuthMessage = (text) => {
+  if ($('auth-message')) $('auth-message').textContent = text;
 };
 
 function clearForm() {
@@ -94,7 +99,7 @@ function render() {
 }
 
 async function load(version = sessionVersion) {
-  // Kung 'departments' ang pangalan ng table mo sa Supabase, palitan ang 'department' ng 'departments'
+  // Palitan ang 'department' ng 'departments' kung 'departments' ang pangalan ng table sa Supabase
   const results = await Promise.all([
     supabase.from('students').select('*').order('last_name'),
     supabase.from('courses').select('*').order('course_code'),
@@ -147,13 +152,13 @@ async function syncSession(fromAuthEvent = null) {
 
     if ($('app')) $('app').hidden = !isSignedIn;
     if ($('login')) $('login').hidden = isSignedIn;
-    if ($('auth-message')) {
-      $('auth-message').textContent =
-        error?.message ??
+
+    setAuthMessage(
+      error?.message ??
         (isSignedIn
           ? `Signed in as ${session.user.email}`
-          : 'Sign in to continue.');
-    }
+          : 'Sign in to continue.')
+    );
 
     if (!isSignedIn) {
       currentUserId = null;
@@ -171,7 +176,6 @@ async function syncSession(fromAuthEvent = null) {
     const isSameUser = currentUserId === nextUserId;
     currentUserId = nextUserId;
 
-    // Huwag i-reset at i-reload ang listahan kung token refresh lang sa parehong user
     if (isSameUser && fromAuthEvent === 'TOKEN_REFRESHED' && rows.length > 0) {
       return;
     }
@@ -200,42 +204,69 @@ async function syncSession(fromAuthEvent = null) {
 if ($('login')) {
   $('login').onsubmit = async (event) => {
     event.preventDefault();
-    const { error } = await supabase.auth.signInWithPassword({
-      email: $('email').value.trim(),
-      password: $('password').value,
-    });
-    if (error) {
-      if ($('auth-message')) $('auth-message').textContent = error.message;
-    } else {
-      $('password').value = '';
+    if (signingIn) return;
+
+    const emailInput = $('email');
+    const passwordInput = $('password');
+    const submitBtn = $('login').querySelector('button[type="submit"]');
+
+    const email = (emailInput?.value ?? '').trim();
+    const password = passwordInput?.value ?? '';
+
+    if (!email || !password) {
+      setAuthMessage('Please enter both email and password.');
+      return;
+    }
+
+    signingIn = true;
+    if (submitBtn) submitBtn.disabled = true;
+    setAuthMessage('Signing in...');
+
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (error) {
+        // Hindi binubura ang email at password kapag nag-error para maitama o masubukan ulit
+        setAuthMessage(error.message);
+        return;
+      }
+
+      if (passwordInput) passwordInput.value = '';
       await syncSession('SIGNED_IN');
+    } finally {
+      signingIn = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   };
 }
 
 if ($('register')) {
   $('register').onclick = async () => {
-    if (!$('login').reportValidity()) return;
-    const password = $('password').value;
+    if (!$('login')?.reportValidity()) return;
+    const password = $('password')?.value ?? '';
     if (password.length < 8) {
-      if ($('auth-message')) {
-        $('auth-message').textContent = 'Use at least 8 characters.';
-      }
+      setAuthMessage('Use at least 8 characters.');
       return;
     }
+
     const { data, error } = await supabase.auth.signUp({
-      email: $('email').value.trim(),
+      email: ($('email')?.value ?? '').trim(),
       password,
       options: { emailRedirectTo: window.location.origin },
     });
-    if ($('auth-message')) {
-      $('auth-message').textContent = error
+
+    setAuthMessage(
+      error
         ? error.message
         : data.session
         ? 'Account created. Sign in is active.'
-        : 'Check your email for confirmation, then sign in. Ask the instructor for record access.';
-    }
-    if (!error) $('password').value = '';
+        : 'Check your email for confirmation, then sign in. Ask the instructor for record access.'
+    );
+
+    if (!error && $('password')) $('password').value = '';
   };
 }
 
@@ -243,7 +274,7 @@ if ($('logout')) {
   $('logout').onclick = async () => {
     const { error } = await supabase.auth.signOut();
     if (error) {
-      if ($('auth-message')) $('auth-message').textContent = error.message;
+      setAuthMessage(error.message);
       return;
     }
     await syncSession('SIGNED_OUT');
@@ -255,6 +286,8 @@ if ($('search')) {
 }
 
 supabase.auth.onAuthStateChange((event) => {
+  if (signingIn && event === 'SIGNED_IN') return;
+
   if (event === 'SIGNED_OUT') {
     syncSession(event);
   } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
