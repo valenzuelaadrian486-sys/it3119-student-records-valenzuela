@@ -7,33 +7,21 @@ let rows = [];
 let courses = [];
 let departments = [];
 let sessionVersion = 0;
-let currentUserId = null;
-let syncInFlight = false;
-let pendingSyncEvent = null;
-let signingIn = false;
+let accessReady = false;
 
 const say = (text) => {
-  if ($('message')) $('message').textContent = text;
-};
-
-const setAuthMessage = (text) => {
-  if ($('auth-message')) $('auth-message').textContent = text;
+  $('message').textContent = text;
 };
 
 function clearForm() {
-  if ($('student-form')) $('student-form').reset();
-  if ($('student-id')) $('student-id').value = '';
+  $('student-form').reset();$('student-id').value = '';
 }
 
 function render() {
-  const term = ($('search')?.value ?? '').trim().toLowerCase();
-  const listEl = $('list');
-  if (!listEl) return;
-
-  listEl.replaceChildren();
+  const term = $('search').value.trim().toLowerCase();$('list').replaceChildren();
 
   const visible = rows.filter((s) =>
-    `${s.student_no ?? ''} ${s.first_name ?? ''} ${s.last_name ?? ''}`
+    `${s.student_no} ${s.first_name} ${s.last_name}`
       .toLowerCase()
       .includes(term)
   );
@@ -41,8 +29,7 @@ function render() {
   if (!visible.length) {
     const li = document.createElement('li');
     li.textContent = 'No matching records.';
-    listEl.append(li);
-    return;
+    $('list').append(li);
   }
 
   for (const s of visible) {
@@ -52,28 +39,27 @@ function render() {
     );
 
     const li = document.createElement('li');
-
     const text = document.createElement('span');
     text.textContent =
       `${s.student_no} | ${s.first_name} ${s.last_name}` +
       ` | Year ${s.year_level} | ${s.email}` +
       ` | ${c?.course_code ?? 'No course'}` +
       ` | ${d?.department_name ?? 'No department'}` +
-      ` | Updated: ${s.updated_at ?? ''}`;
+      ` | Updated: ${s.updated_at}`;
 
     const edit = document.createElement('button');
     edit.type = 'button';
     edit.textContent = 'Edit';
     edit.onclick = () => {
-      if ($('student-id')) $('student-id').value = s.student_id;
-      if ($('student-no')) $('student-no').value = s.student_no;
-      if ($('first-name')) $('first-name').value = s.first_name;
-      if ($('last-name')) $('last-name').value = s.last_name;
-      if ($('year')) $('year').value = s.year_level;
-      if ($('student-email')) $('student-email').value = s.email;
-      if ($('course')) $('course').value = s.course_id ?? '';
+      $('student-id').value = s.student_id;
+      $('student-no').value = s.student_no;
+      $('first-name').value = s.first_name;
+      $('last-name').value = s.last_name;
+      $('year').value = s.year_level;
+      $('student-email').value = s.email;
+      $('course').value = s.course_id ?? '';
       say('Editing record. Change a value, then Save student.');
-      $('student-no')?.focus();
+      $('student-no').focus();
     };
 
     const remove = document.createElement('button');
@@ -86,20 +72,18 @@ function render() {
         .delete()
         .eq('student_id', s.student_id)
         .select('student_id');
-
       if (result.error) return say(result.error.message);
-      if (!result.data?.length) return say('Nothing deleted. Check access.');
+      if (!result.data.length) return say('Nothing deleted. Check access.');
       await load();
       say('Student deleted.');
     };
 
     li.append(text, edit, remove);
-    listEl.append(li);
+    $('list').append(li);
   }
 }
 
 async function load(version = sessionVersion) {
-  // Palitan ang 'department' ng 'departments' kung 'departments' ang pangalan ng table sa Supabase
   const results = await Promise.all([
     supabase.from('students').select('*').order('last_name'),
     supabase.from('courses').select('*').order('course_code'),
@@ -114,185 +98,127 @@ async function load(version = sessionVersion) {
     return;
   }
 
-  rows = results[0].data ?? [];
-  courses = results[1].data ?? [];
-  departments = results[2].data ?? [];
+  rows = results[0].data;
+  courses = results[1].data;
+  departments = results[2].data;
 
-  const courseSelect = $('course');
-  if (courseSelect) {
-    const selected = courseSelect.value;
-    courseSelect.replaceChildren(new Option('Choose a course', ''));
-    for (const c of courses) {
-      courseSelect.add(
-        new Option(`${c.course_code} - ${c.course_name}`, c.course_id)
-      );
-    }
-    courseSelect.value = selected;
+  const selected = $('course').value;
+  $('course').replaceChildren(new Option('Choose a course', ''));
+  for (const c of courses) {
+    $('course').add(new Option(`${c.course_code} - ${c.course_name}`, c.course_id));
   }
+  $('course').value = selected;
 
   render();
   say(`${rows.length} student record(s) loaded.`);
 }
 
-async function syncSession(fromAuthEvent = null) {
-  if (syncInFlight) {
-    pendingSyncEvent = fromAuthEvent;
+async function syncSession() {
+  const version = ++sessionVersion;
+  const { data, error } = await supabase.auth.getSession();
+
+  if (version !== sessionVersion) return;
+
+  accessReady = !!data.session && !error;
+  $('app').hidden = !accessReady;
+  $('login').hidden = accessReady;
+  $('auth-message').textContent =
+    error?.message ??
+    (accessReady
+      ? `Signed in as ${data.session.user.email}`
+      : 'Sign in to continue.');
+
+  rows = [];
+  courses = [];
+  departments = [];
+  $('list').replaceChildren();
+  $('course').replaceChildren();$('report').textContent = '';
+  clearForm();
+
+  if (accessReady) await load(version);
+}
+
+$('login').onsubmit = async (event) => {
+  event.preventDefault();
+  const { error } = await supabase.auth.signInWithPassword({
+    email: $('email').value.trim(),
+    password: $('password').value,
+  });
+  if (error) {
+    $('auth-message').textContent = error.message;
+  } else {
+    $('password').value = '';
+    await syncSession();
+  }
+};
+
+$('register').onclick = async () => {
+  if (!$('login').reportValidity()) return;
+  const password = $('password').value;
+  if (password.length < 8) {
+    $('auth-message').textContent = 'Use at least 8 characters.';
     return;
   }
+  const { data, error } = await supabase.auth.signUp({
+    email: $('email').value.trim(),
+    password,
+    options: { emailRedirectTo: window.location.origin },
+  });
+  $('auth-message').textContent = error
+    ? error.message
+    : data.session
+      ? 'Account created. Sign in is active.'
+      : 'Check your email for confirmation, then sign in. Ask the instructor for record access.';
+  if (!error) $('password').value = '';
+};
 
-  syncInFlight = true;
-  const version = ++sessionVersion;
+$('logout').onclick = async () => {
+  const { error } = await supabase.auth.signOut();
+  if (error) $('auth-message').textContent = error.message;
+  else await syncSession();
+};
 
-  try {
-    const { data, error } = await supabase.auth.getSession();
-    if (version !== sessionVersion) return;
+$('student-form').onsubmit = async (event) => {
+  event.preventDefault();
+  if (!accessReady) return say('Sign in first.');
 
-    const session = error ? null : data.session;
-    const isSignedIn = !!session;
+  const record = {
+    student_no: $('student-no').value.trim(),
+    first_name: $('first-name').value.trim(),
+    last_name: $('last-name').value.trim(),
+    year_level: Number($('year').value),
+    email: $('student-email').value.trim(),
+    course_id: $('course').value,
+  };
 
-    if ($('app')) $('app').hidden = !isSignedIn;
-    if ($('login')) $('login').hidden = isSignedIn;
-
-    setAuthMessage(
-      error?.message ??
-        (isSignedIn
-          ? `Signed in as ${session.user.email}`
-          : 'Sign in to continue.')
-    );
-
-    if (!isSignedIn) {
-      currentUserId = null;
-      rows = [];
-      courses = [];
-      departments = [];
-      $('list')?.replaceChildren();
-      $('course')?.replaceChildren();
-      if ($('report')) $('report').textContent = '';
-      clearForm();
-      return;
-    }
-
-    const nextUserId = session.user.id;
-    const isSameUser = currentUserId === nextUserId;
-    currentUserId = nextUserId;
-
-    if (isSameUser && fromAuthEvent === 'TOKEN_REFRESHED' && rows.length > 0) {
-      return;
-    }
-
-    if (!isSameUser) {
-      rows = [];
-      courses = [];
-      departments = [];
-      $('list')?.replaceChildren();
-      $('course')?.replaceChildren();
-      if ($('report')) $('report').textContent = '';
-      clearForm();
-    }
-
-    await load(version);
-  } finally {
-    syncInFlight = false;
-    if (pendingSyncEvent) {
-      const nextEvent = pendingSyncEvent;
-      pendingSyncEvent = null;
-      await syncSession(nextEvent);
-    }
+  if (
+    !record.student_no ||
+    !record.first_name ||
+    !record.last_name ||
+    !record.email ||
+    !record.course_id ||
+    !Number.isInteger(record.year_level) ||
+    record.year_level < 1 ||
+    record.year_level > 4
+  ) {
+    return say('Complete all fields. Year must be 1 to 4.');
   }
-}
 
-if ($('login')) {
-  $('login').onsubmit = async (event) => {
-    event.preventDefault();
-    if (signingIn) return;
+  const id = $('student_id').value;
+  const query = id
+    ? supabase.from('students').update(record).eq('student_id', id)
+    : supabase.from('students').insert(record);
 
-    const emailInput = $('email');
-    const passwordInput = $('password');
-    const submitBtn = $('login').querySelector('button[type="submit"]');
+  const { data, error } = await query.select('student_id');
+  if (error) return say(error.message);
+  if (!data.length) return say('Nothing saved. Check permissions.');
 
-    const email = (emailInput?.value ?? '').trim();
-    const password = passwordInput?.value ?? '';
+  clearForm();
+  await load();
+  say('Student saved.');
+};
 
-    if (!email || !password) {
-      setAuthMessage('Please enter both email and password.');
-      return;
-    }
+$('clear').onclick = clearForm;
+$('refresh').onclick = () => load();$('search').oninput = render;
 
-    signingIn = true;
-    if (submitBtn) submitBtn.disabled = true;
-    setAuthMessage('Signing in...');
-
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (error) {
-        // Hindi binubura ang email at password kapag nag-error para maitama o masubukan ulit
-        setAuthMessage(error.message);
-        return;
-      }
-
-      if (passwordInput) passwordInput.value = '';
-      await syncSession('SIGNED_IN');
-    } finally {
-      signingIn = false;
-      if (submitBtn) submitBtn.disabled = false;
-    }
-  };
-}
-
-if ($('register')) {
-  $('register').onclick = async () => {
-    if (!$('login')?.reportValidity()) return;
-    const password = $('password')?.value ?? '';
-    if (password.length < 8) {
-      setAuthMessage('Use at least 8 characters.');
-      return;
-    }
-
-    const { data, error } = await supabase.auth.signUp({
-      email: ($('email')?.value ?? '').trim(),
-      password,
-      options: { emailRedirectTo: window.location.origin },
-    });
-
-    setAuthMessage(
-      error
-        ? error.message
-        : data.session
-        ? 'Account created. Sign in is active.'
-        : 'Check your email for confirmation, then sign in. Ask the instructor for record access.'
-    );
-
-    if (!error && $('password')) $('password').value = '';
-  };
-}
-
-if ($('logout')) {
-  $('logout').onclick = async () => {
-    const { error } = await supabase.auth.signOut();
-    if (error) {
-      setAuthMessage(error.message);
-      return;
-    }
-    await syncSession('SIGNED_OUT');
-  };
-}
-
-if ($('search')) {
-  $('search').addEventListener('input', render);
-}
-
-supabase.auth.onAuthStateChange((event) => {
-  if (signingIn && event === 'SIGNED_IN') return;
-
-  if (event === 'SIGNED_OUT') {
-    syncSession(event);
-  } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-    setTimeout(() => syncSession(event), 50);
-  }
-});
-
-syncSession('INITIAL');
+$('count')
