@@ -1,6 +1,6 @@
 # Student Records System
-Author or group: REPLACE WITH YOUR NAME
-Section: REPLACE WITH YOUR SECTION
+Author or group: ADRIAN VALENZUELA
+Section: 3B-NT
 Problem: Student records need a simple searchable course-based list.
 Users: Approved class operators only.
 Features: Sign in, list/search students, add, edit, delete,
