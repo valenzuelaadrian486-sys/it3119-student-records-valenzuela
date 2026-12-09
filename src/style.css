@@ -8,4 +8,3 @@ li { margin: 16px 0; overflow-wrap: anywhere; }
 span { display: block; }
 [role="status"] { min-height: 1.4em; font-weight: bold; }
 [hidden] { display: none !important; }
-
